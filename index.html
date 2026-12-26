@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>हाज़िरी / Attendance</title>
+<!-- This page holds no names, no staff data and no keys. It hands the phone's answer to the Telegram bot that opened it, and to nobody else. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--ink:var(--tg-theme-text-color,#1d2a22);--quiet:var(--tg-theme-hint-color,#5b6a60)}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:24px 20px;font:17px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink);text-align:center}
+h1{font-size:1.35rem;margin:0 0 20px}
+button{font:inherit;border:0;border-radius:14px;cursor:pointer}
+#go{width:100%;padding:26px 16px;font-size:1.4rem;font-weight:700;background:#1f6b3a;color:#fff}
+#go:disabled{opacity:.55}
+#go small{display:block;font-size:.95rem;font-weight:400}
+#only,#settings{margin-top:14px;padding:12px 18px;background:none;color:inherit;border:1px solid var(--quiet)}
+ol{list-style:none;margin:24px auto 0;padding:0;max-width:330px;text-align:left}
+li{padding:7px 0;color:var(--quiet)}li::before{content:"○";display:inline-block;width:28px}
+.now{color:var(--ink);font-weight:600}.now::before{content:"…"}.ok{color:var(--ink)}.ok::before{content:"✅"}.bad{color:var(--ink)}.bad::before{content:"❌"}
+#say{min-height:3em;margin:18px 0 0;font-weight:600;white-space:pre-line}
+footer{margin-top:26px;font-size:.78rem;color:var(--quiet)}
+</style>
+</head>
+<body>
+<h1>हाज़िरी / Attendance</h1>
+<button id="go">हाज़िरी दें<small>Give attendance</small></button>
+<ol><li id="bio">फ़िंगरप्रिंट या चेहरा / Fingerprint or face</li><li id="gps">लोकेशन / Location</li><li id="send">भेजना / Sending</li></ol>
+<p id="say" role="status"></p>
+<button id="settings" hidden>अनुमति खोलें / Open permissions</button>
+<button id="only" hidden>केवल लोकेशन भेजें / Send location only (test)</button>
+<footer id="foot"></footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const tg = window.Telegram && window.Telegram.WebApp;
+const code = new URLSearchParams(location.search).get("c") || "";
+const say = (t) => { $("say").textContent = t; };
+const mark = (id, how) => { $(id).className = how; };
+let settings = null;
+
+// Stops with a text for the person. "more" says which extra buttons help.
+class Stop extends Error { constructor(step, text, more = {}) { super(text); this.step = step; this.more = more; } }
+
+// Waits for one answer of the Telegram app, but not for ever.
+const ask = (start, ms, step, late) => new Promise((yes, no) => {
+  const t = setTimeout(() => no(new Stop(step, late)), ms);
+  try { start((...a) => { clearTimeout(t); yes(a); }); } catch (e) { clearTimeout(t); no(new Stop(step, "यह फ़ोन पर नहीं चला। / This did not work on the phone. (" + e.message + ")")); }
+});
+
+async function fingerprint() {
+  const b = tg.BiometricManager;
+  if (!tg.isVersionAtLeast("7.2") || !b) throw new Stop("bio", "Telegram ऐप अपडेट करें।\nPlease update the Telegram app.", { only: true });
+  if (!b.isInited) await ask((f) => b.init(f), 8000, "bio", "Telegram ने उत्तर नहीं दिया।\nTelegram did not answer. Please close this and try again.");
+  if (!b.isBiometricAvailable) throw new Stop("bio", "इस फ़ोन में फ़िंगरप्रिंट या फ़ेस लॉक चालू नहीं है। फ़ोन की सेटिंग में चालू करें।\nNo fingerprint or face lock is set up on this phone, or this app cannot use it.", { only: true });
+  if (!b.isAccessGranted) {
+    if (b.isAccessRequested) throw new Stop("bio", "फ़िंगरप्रिंट की अनुमति नहीं है।\nThe fingerprint permission is off for this bot.", { settings: () => b.openSettings() });
+    const [yes] = await ask((f) => b.requestAccess({ reason: "हाज़िरी के लिए / For your attendance" }, f), 120000, "bio", "समय समाप्त।\nIt took too long. Please try again.");
+    if (!yes) throw new Stop("bio", "अनुमति नहीं मिली।\nThe permission was not given.", { settings: () => b.openSettings() });
+  }
+  if (!b.isBiometricTokenSaved) { // the first time on this phone: a random key that only a passed check gives back
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) => x.toString(16).padStart(2, "0")).join("");
+    const [saved] = await ask((f) => b.updateBiometricToken(key, f), 60000, "bio", "समय समाप्त।\nIt took too long. Please try again.");
+    if (!saved) throw new Stop("bio", "फ़ोन तैयार नहीं हो सका। फिर से प्रयास करें।\nThe phone could not be prepared. Please try again.");
+  }
+  const [good, key] = await ask((f) => b.authenticate({ reason: "हाज़िरी / Attendance" }, f), 120000, "bio", "समय समाप्त।\nIt took too long. Please try again.");
+  if (!good) throw new Stop("bio", "फ़िंगरप्रिंट या चेहरा नहीं मिला। फिर से प्रयास करें।\nThe fingerprint or face check did not pass. Please try again.");
+  return { bio: "ok", kind: b.biometricType, dev: String(b.deviceId || "").slice(0, 100), key: String(key || "").slice(0, 100) };
+}
+
+async function position() {
+  const l = tg.LocationManager;
+  const late = "लोकेशन नहीं मिली। GPS चालू करें, खुले आसमान के नीचे फिर प्रयास करें।\nNo location. Turn GPS on, go under the open sky and try again.";
+  if (tg.isVersionAtLeast("8.0") && l) {
+    if (!l.isInited) await ask((f) => l.init(f), 8000, "gps", late);
+    if (l.isLocationAvailable) {
+      if (l.isAccessRequested && !l.isAccessGranted) throw new Stop("gps", "लोकेशन की अनुमति नहीं है।\nThe location permission is off for this bot.", { settings: () => l.openSettings() });
+      const [p] = await ask((f) => l.getLocation(f), 60000, "gps", late);
+      if (!p) throw new Stop("gps", "लोकेशन की अनुमति नहीं मिली, या GPS बंद है।\nThe location was not allowed, or GPS is off.", l.isAccessRequested && !l.isAccessGranted ? { settings: () => l.openSettings() } : {});
+      return { lat: p.latitude, lon: p.longitude, acc: p.horizontal_accuracy, src: "telegram" };
+    }
+  }
+  if (!navigator.geolocation) throw new Stop("gps", late);
+  const p = await new Promise((yes, no) => navigator.geolocation.getCurrentPosition(yes, () => no(new Stop("gps", late)), { enableHighAccuracy: true, maximumAge: 0, timeout: 40000 }));
+  return { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, src: "browser" };
+}
+
+async function run(withFinger) {
+  $("go").disabled = true; $("only").hidden = $("settings").hidden = true; say("");
+  ["bio", "gps", "send"].forEach((x) => mark(x, ""));
+  try {
+    let who = { bio: "none" };
+    if (withFinger) { mark("bio", "now"); who = await fingerprint(); mark("bio", "ok"); } else mark("bio", "bad");
+    mark("gps", "now");
+    const p = await position();
+    mark("gps", "ok"); mark("send", "now");
+    tg.sendData(JSON.stringify({ v: 1, c: code, ...who, ...p, at: Math.floor(Date.now() / 1000), app: tg.version, os: tg.platform }));
+    mark("send", "ok"); // Telegram closes the page now, and the answer comes in the chat
+    say("भेज दिया। उत्तर चैट में देखें।\nSent. The answer is in the chat.");
+  } catch (e) {
+    const s = e instanceof Stop ? e : new Stop("send", "कुछ गड़बड़ हुई। / Something went wrong. (" + e.message + ")");
+    mark(s.step, "bad"); say(s.message);
+    settings = s.more.settings || null;
+    $("settings").hidden = !settings; $("only").hidden = !s.more.only;
+    $("go").disabled = false;
+  }
+}
+
+if (!tg || !tg.platform || tg.platform === "unknown" || !code) {
+  $("go").disabled = true;
+  say("यह पेज Telegram में बॉट के बटन से खोलें।\nPlease open this page with the button of the bot in Telegram.");
+} else {
+  tg.ready(); tg.expand();
+  $("foot").textContent = "Telegram " + tg.platform + ", " + tg.version;
+  $("go").onclick = () => run(true);
+  $("only").onclick = () => run(false);
+  $("settings").onclick = () => { if (settings) try { settings(); say("अनुमति देकर फिर हरा बटन दबाएँ।\nTurn the permission on, then press the green button again."); } catch (e) { say(e.message); } };
+}
+</script>
+</body>
+</html>
