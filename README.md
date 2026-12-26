@@ -17,6 +17,18 @@ A small page that opens inside Telegram. It lets a person give attendance with o
 - The location goes only to the bot that opened the page, through Telegram.
 - The page does nothing when it is opened outside Telegram.
 
+## Notes for later
+
+- **Why this repository exists:** Telegram opens such a page only from a public https address. GitHub Pages gives one for free. The bot itself runs on the office computer and is not in this repository.
+- **When it was made:** December 2026, as a trial of the Field-AI attendance bot.
+- **Do not delete it or make it private while the bot uses the button.** The button would open an error page. Nothing else would break.
+- **Web address:** https://absingh88.github.io/attendance-page/
+- **Where the bot knows the address from:** the line `attendance_page` in the bot's `Settings.ini`. If the address changes, change that line. If the line is empty, the button is off.
+- **To change the page:** edit `index.html` here. GitHub publishes the change after a minute or two.
+- **To switch it off for good:** empty the line `attendance_page` first, then delete this repository.
+- **Never put in this repository:** staff names, phone numbers, attendance records, the bot's token or any password. Everybody can read it.
+- **What it cannot prove:** anybody whose finger or face is saved on the phone can pass the check, and a fake GPS app can still give a false location.
+
 ## Files
 
 - `index.html`: the whole page. It loads Telegram's own [Mini App script](https://core.telegram.org/bots/webapps) and nothing else.
